@@ -1,0 +1,890 @@
+
+import streamlit as st
+import streamlit.components.v1 as components
+
+st.set_page_config(
+    page_title="SUMMONER ARENA",
+    page_icon="⚔️",
+    layout="wide"
+)
+
+st.markdown("""
+<style>
+.stApp {
+    background: #0c111b;
+    color: white;
+}
+header, footer {
+    visibility: hidden;
+}
+.block-container {
+    max-width: 1100px;
+    padding-top: 1rem;
+}
+</style>
+""", unsafe_allow_html=True)
+
+st.title("⚔️ SUMMONER ARENA")
+st.caption("EZREAL EDITION | ARENA MODE V3.0")
+
+game_html = r"""
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+* {box-sizing:border-box}
+body {
+    margin:0;
+    background:#0b111b;
+    color:white;
+    font-family:Arial,sans-serif;
+}
+#arena {
+    width:100%;
+    max-width:960px;
+    margin:auto;
+    position:relative;
+}
+canvas {
+    width:100%;
+    height:auto;
+    display:block;
+    border:2px solid #526b81;
+    border-radius:12px;
+    background:#142b35;
+    cursor:crosshair;
+    touch-action:none;
+}
+#overlay {
+    position:absolute;
+    inset:0;
+    background:rgba(5,10,19,.94);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    flex-direction:column;
+    text-align:center;
+    border-radius:12px;
+    padding:20px;
+}
+#overlay h1 {
+    color:#e8c36d;
+    font-size:38px;
+    margin:0 0 10px;
+}
+#overlay p {
+    color:#cbd5e1;
+    line-height:1.9;
+}
+button {
+    border:0;
+    border-radius:8px;
+    padding:13px 35px;
+    background:#b58a3e;
+    color:white;
+    font-size:17px;
+    font-weight:bold;
+    cursor:pointer;
+}
+button:hover {background:#d3a34c}
+#help {
+    text-align:center;
+    color:#aebdce;
+    padding:10px;
+    font-size:13px;
+}
+</style>
+</head>
+<body>
+
+<div id="arena">
+<canvas id="canvas" width="960" height="620"></canvas>
+
+<div id="overlay">
+    <h1>SUMMONER ARENA</h1>
+    <p>
+        EZREAL SURVIVAL MODE<br><br>
+        우클릭 : 이동<br>
+        좌클릭 : 기본 공격<br>
+        Q : 신비한 화살<br>
+        W : 정수의 흐름<br>
+        E : 비전 이동<br>
+        R : 정조준 일격<br><br>
+        적의 공격을 피하면서 최대한 오래 살아남으세요!
+    </p>
+    <button id="start">ARENA START</button>
+</div>
+</div>
+
+<div id="help">
+    RIGHT CLICK : MOVE | LEFT CLICK : ATTACK |
+    Q W E R : SKILLS
+</div>
+
+<script>
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+
+const W=960,H=620;
+const bounds={x:25,y:25,w:910,h:570};
+
+let running=false;
+let last=0;
+let time=0;
+let score=0;
+let kills=0;
+let wave=1;
+let spawnTimer=2;
+let attackTimer=0;
+let flash=0;
+
+let player;
+let enemies=[];
+let shots=[];
+let enemyShots=[];
+let effects=[];
+let warnings=[];
+
+let target=null;
+let attacking=false;
+
+let cd={Q:0,W:0,E:0,R:0};
+
+const mouse={x:480,y:310};
+
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+function direction(a,b) {
+    let x=b.x-a.x;
+    let y=b.y-a.y;
+    let d=Math.hypot(x,y)||1;
+    return {x:x/d,y:y/d};
+}
+
+function init() {
+    player={
+        x:480,y:310,r:17,
+        hp:100,maxHp:100,
+        speed:245,
+        inv:0,
+        shield:0
+    };
+
+    enemies=[];
+    shots=[];
+    enemyShots=[];
+    effects=[];
+    warnings=[];
+
+    target=null;
+    attacking=false;
+
+    time=0;
+    score=0;
+    kills=0;
+    wave=1;
+    spawnTimer=2;
+    attackTimer=0;
+
+    cd={Q:0,W:0,E:0,R:0};
+
+    running=true;
+    document.getElementById("overlay").style.display="none";
+}
+
+document.getElementById("start").onclick=init;
+
+function mousePos(e) {
+    const r=canvas.getBoundingClientRect();
+    mouse.x=(e.clientX-r.left)*W/r.width;
+    mouse.y=(e.clientY-r.top)*H/r.height;
+}
+
+canvas.addEventListener("contextmenu",e=>e.preventDefault());
+
+canvas.addEventListener("mousemove",e=>mousePos(e));
+
+canvas.addEventListener("mousedown",e=>{
+    mousePos(e);
+    if(!running)return;
+
+    if(e.button===2) {
+        target={
+            x:clamp(mouse.x,bounds.x+15,bounds.x+bounds.w-15),
+            y:clamp(mouse.y,bounds.y+15,bounds.y+bounds.h-15)
+        };
+    }
+
+    if(e.button===0) attacking=true;
+});
+
+window.addEventListener("mouseup",e=>{
+    if(e.button===0)attacking=false;
+});
+
+canvas.addEventListener("mouseleave",()=>{
+    attacking=false;
+});
+
+function particle(x,y,color,count=9) {
+    for(let i=0;i<count;i++) {
+        let a=Math.random()*Math.PI*2;
+        let s=40+Math.random()*150;
+
+        effects.push({
+            x,y,
+            vx:Math.cos(a)*s,
+            vy:Math.sin(a)*s,
+            life:.4,
+            max:.4,
+            color
+        });
+    }
+}
+
+function projectile(x,y,d,speed,damage,color,kind) {
+    shots.push({
+        x,y,
+        vx:d.x*speed,
+        vy:d.y*speed,
+        r:kind==="Q"?8:6,
+        damage,color,kind,
+        life:1.6
+    });
+}
+
+function basicAttack() {
+    let d=direction(player,mouse);
+    projectile(player.x,player.y,d,680,1,"#f4d67c","AA");
+}
+
+function Q() {
+    if(cd.Q>0)return;
+
+    let d=direction(player,mouse);
+
+    projectile(player.x,player.y,d,800,3,"#6deaff","Q");
+
+    cd.Q=4;
+}
+
+function W() {
+    if(cd.W>0)return;
+
+    let d=direction(player,mouse);
+
+    projectile(player.x,player.y,d,560,1,"#d38cff","W");
+
+    cd.W=7;
+}
+
+function E() {
+    if(cd.E>0)return;
+
+    let d=direction(player,mouse);
+
+    let old={x:player.x,y:player.y};
+
+    player.x=clamp(
+        player.x+d.x*190,
+        bounds.x+player.r,
+        bounds.x+bounds.w-player.r
+    );
+
+    player.y=clamp(
+        player.y+d.y*190,
+        bounds.y+player.r,
+        bounds.y+bounds.h-player.r
+    );
+
+    player.inv=.55;
+
+    particle(old.x,old.y,"#67dcff",16);
+    particle(player.x,player.y,"#67dcff",16);
+
+    // 비전 이동 후 가까운 적 공격
+    enemies.forEach(e=>{
+        if(dist(player,e)<125) {
+            damage(e,2,"#69eaff");
+        }
+    });
+
+    cd.E=11;
+}
+
+function lineDistance(p,a,b) {
+    let dx=b.x-a.x;
+    let dy=b.y-a.y;
+    let l=dx*dx+dy*dy;
+
+    if(!l)return dist(p,a);
+
+    let t=clamp(
+        ((p.x-a.x)*dx+(p.y-a.y)*dy)/l,
+        0,1
+    );
+
+    return Math.hypot(
+        p.x-(a.x+t*dx),
+        p.y-(a.y+t*dy)
+    );
+}
+
+function R() {
+    if(cd.R>0)return;
+
+    let d=direction(player,mouse);
+    let a={x:player.x,y:player.y};
+    let b={x:player.x+d.x*1200,y:player.y+d.y*1200};
+
+    enemies.forEach(e=>{
+        if(lineDistance(e,a,b)<40+e.r) {
+            damage(e,8,"#ffe58c");
+        }
+    });
+
+    effects.push({
+        beam:true,
+        x:player.x,y:player.y,
+        dx:d.x,dy:d.y,
+        life:.55,max:.55,
+        color:"#ffe58c"
+    });
+
+    cd.R=30;
+}
+
+function damage(e,amount,color) {
+    if(e.hp<=0)return;
+
+    if(e.mark>0) {
+        amount+=2;
+        e.mark=0;
+        particle(e.x,e.y,"#d38cff");
+    }
+
+    e.hp-=amount;
+    particle(e.x,e.y,color);
+}
+
+function spawn() {
+    let side=Math.floor(Math.random()*4);
+    let x,y;
+
+    if(side===0){x=Math.random()*W;y=5;}
+    if(side===1){x=W-5;y=Math.random()*H;}
+    if(side===2){x=Math.random()*W;y=H-5;}
+    if(side===3){x=5;y=Math.random()*H;}
+
+    let r=Math.random();
+    let type="melee";
+
+    if(time>12 && r>.68)type="ranged";
+    if(time>25 && r>.90)type="champion";
+
+    const data={
+        melee:{
+            hp:2,r:13,speed:72,
+            color:"#d65d5d",score:10
+        },
+        ranged:{
+            hp:3,r:15,speed:45,
+            color:"#e7b95d",score:20
+        },
+        champion:{
+            hp:14,r:23,speed:43,
+            color:"#ae70e8",score:100
+        }
+    }[type];
+
+    enemies.push({
+        x,y,type,
+        hp:data.hp,
+        maxHp:data.hp,
+        r:data.r,
+        speed:data.speed,
+        color:data.color,
+        score:data.score,
+        timer:1.5+Math.random(),
+        mark:0,
+        warning:false
+    });
+}
+
+function enemyAttack(e,d) {
+    enemyShots.push({
+        x:e.x,y:e.y,
+        vx:d.x*230,
+        vy:d.y*230,
+        r:8,
+        life:3,
+        damage:e.type==="champion"?14:9,
+        color:e.type==="champion"?"#d78bff":"#ff866d"
+    });
+}
+
+function update(dt) {
+    time+=dt;
+    wave=1+Math.floor(time/25);
+
+    flash=Math.max(0,flash-dt);
+
+    Object.keys(cd).forEach(k=>{
+        cd[k]=Math.max(0,cd[k]-dt);
+    });
+
+    player.inv=Math.max(0,player.inv-dt);
+    player.shield=Math.max(0,player.shield-dt);
+
+    // 오른쪽 클릭 이동
+    if(target) {
+        let d=direction(player,target);
+        let distance=dist(player,target);
+
+        if(distance<6) {
+            target=null;
+        } else {
+            let step=Math.min(distance,player.speed*dt);
+            player.x+=d.x*step;
+            player.y+=d.y*step;
+        }
+    }
+
+    player.x=clamp(player.x,bounds.x+player.r,bounds.x+bounds.w-player.r);
+    player.y=clamp(player.y,bounds.y+player.r,bounds.y+bounds.h-player.r);
+
+    // 기본 공격
+    attackTimer-=dt;
+
+    if(attacking && attackTimer<=0) {
+        basicAttack();
+        attackTimer=.2;
+    }
+
+    // 적 생성
+    spawnTimer-=dt;
+
+    if(spawnTimer<=0 && enemies.length<60) {
+        spawn();
+        spawnTimer=Math.max(.3,.9-time*.005);
+    }
+
+    // 플레이어 투사체
+    shots.forEach(b=>{
+        b.x+=b.vx*dt;
+        b.y+=b.vy*dt;
+        b.life-=dt;
+
+        if(b.life<=0)return;
+
+        for(let e of enemies) {
+            if(e.hp<=0)continue;
+
+            if(dist(b,e)<b.r+e.r) {
+                if(b.kind==="W") {
+                    e.mark=5;
+                    particle(e.x,e.y,"#d38cff");
+                } else {
+                    damage(e,b.damage,b.color);
+
+                    if(b.kind==="Q") {
+                        cd.Q=Math.max(0,cd.Q-1);
+                    }
+                }
+
+                b.life=0;
+                break;
+            }
+        }
+    });
+
+    shots=shots.filter(b=>b.life>0);
+
+    // 적 행동
+    enemies.forEach(e=>{
+        e.mark=Math.max(0,e.mark-dt);
+
+        let d=direction(e,player);
+        let distance=dist(e,player);
+
+        if(e.type==="ranged" && distance<330) {
+            e.timer-=dt;
+
+            if(e.timer<=0) {
+                enemyAttack(e,d);
+                e.timer=2.1;
+            }
+        } else if(e.type==="champion" && distance<360) {
+            e.timer-=dt;
+
+            if(e.timer<=0) {
+                // 공격 예고
+                warnings.push({
+                    x:player.x,y:player.y,
+                    life:.75,max:.75,
+                    r:55
+                });
+                e.timer=2.8;
+            }
+        } else {
+            e.x+=d.x*e.speed*dt;
+            e.y+=d.y*e.speed*dt;
+        }
+
+        if(distance<player.r+e.r && player.inv<=0) {
+            hitPlayer(10);
+        }
+    });
+
+    // 챔피언 위험 구역
+    warnings.forEach(w=>{
+        w.life-=dt;
+
+        if(w.life<=0) {
+            if(dist(player,w)<w.r+player.r && player.inv<=0) {
+                hitPlayer(14);
+            }
+        }
+    });
+
+    warnings=warnings.filter(w=>w.life>-.15);
+
+    // 적 투사체
+    enemyShots.forEach(b=>{
+        b.x+=b.vx*dt;
+        b.y+=b.vy*dt;
+        b.life-=dt;
+
+        if(b.life>0 && dist(b,player)<b.r+player.r &&
+           player.inv<=0) {
+            hitPlayer(b.damage);
+            b.life=0;
+        }
+    });
+
+    enemyShots=enemyShots.filter(b=>b.life>0);
+
+    // 처치 처리
+    enemies=enemies.filter(e=>{
+        if(e.hp<=0) {
+            score+=e.score;
+            kills++;
+            particle(e.x,e.y,e.color,14);
+            return false;
+        }
+        return true;
+    });
+
+    // 이펙트
+    effects.forEach(p=>{
+        p.life-=dt;
+
+        if(!p.beam) {
+            p.x+=p.vx*dt;
+            p.y+=p.vy*dt;
+        }
+    });
+
+    effects=effects.filter(p=>p.life>0);
+
+    if(player.hp<=0) {
+        player.hp=0;
+        running=false;
+        gameOver();
+    }
+}
+
+function hitPlayer(damage) {
+    if(player.shield>0) {
+        player.shield=0;
+    } else {
+        player.hp-=damage;
+    }
+
+    player.inv=.7;
+    flash=.15;
+    particle(player.x,player.y,"#ff5555");
+}
+
+function drawFloor() {
+    ctx.fillStyle="#142e36";
+    ctx.fillRect(0,0,W,H);
+
+    // 타일
+    for(let x=0;x<W;x+=48) {
+        for(let y=0;y<H;y+=48) {
+            ctx.fillStyle=((x+y)/48)%2===0
+                ?"rgba(255,255,255,.025)"
+                :"rgba(0,0,0,.05)";
+            ctx.fillRect(x,y,48,48);
+        }
+    }
+
+    // 아레나 바닥
+    ctx.fillStyle="rgba(14,38,45,.55)";
+    ctx.fillRect(bounds.x,bounds.y,bounds.w,bounds.h);
+
+    // 중앙 장식
+    ctx.strokeStyle="rgba(110,180,190,.15)";
+    ctx.lineWidth=2;
+
+    ctx.beginPath();
+    ctx.arc(480,310,115,0,Math.PI*2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(480,310,210,0,Math.PI*2);
+    ctx.stroke();
+
+    // 경계
+    ctx.strokeStyle="#7897a1";
+    ctx.lineWidth=4;
+    ctx.strokeRect(bounds.x,bounds.y,bounds.w,bounds.h);
+
+    // 이동 위치
+    if(target) {
+        ctx.strokeStyle="#ffffff";
+        ctx.lineWidth=2;
+        ctx.beginPath();
+        ctx.arc(target.x,target.y,11,0,Math.PI*2);
+        ctx.stroke();
+    }
+}
+
+function drawUnit(e,label) {
+    ctx.fillStyle="rgba(0,0,0,.4)";
+    ctx.beginPath();
+    ctx.ellipse(e.x,e.y+e.r*.7,e.r*1.2,e.r*.4,0,0,Math.PI*2);
+    ctx.fill();
+
+    ctx.fillStyle=e.color;
+    ctx.beginPath();
+    ctx.arc(e.x,e.y,e.r,0,Math.PI*2);
+    ctx.fill();
+
+    ctx.strokeStyle="#dce8f0";
+    ctx.lineWidth=2;
+    ctx.stroke();
+
+    ctx.fillStyle="white";
+    ctx.font="bold 12px Arial";
+    ctx.textAlign="center";
+    ctx.fillText(label,e.x,e.y+4);
+
+    ctx.fillStyle="#321c20";
+    ctx.fillRect(e.x-18,e.y-e.r-12,36,5);
+
+    ctx.fillStyle="#65e48b";
+    ctx.fillRect(
+        e.x-18,e.y-e.r-12,
+        36*Math.max(0,e.hp/e.maxHp),5
+    );
+
+    if(e.mark>0) {
+        ctx.strokeStyle="#d38cff";
+        ctx.lineWidth=3;
+        ctx.beginPath();
+        ctx.arc(e.x,e.y,e.r+7,0,Math.PI*2);
+        ctx.stroke();
+    }
+}
+
+function drawHud() {
+    // 정보창
+    ctx.fillStyle="rgba(3,10,19,.9)";
+    ctx.fillRect(38,38,275,82);
+
+    ctx.fillStyle="white";
+    ctx.font="bold 17px Arial";
+    ctx.textAlign="left";
+    ctx.fillText("EZREAL",52,62);
+
+    ctx.fillStyle="#48252d";
+    ctx.fillRect(52,75,180,13);
+
+    ctx.fillStyle="#e94e60";
+    ctx.fillRect(
+        52,75,180*player.hp/player.maxHp,13
+    );
+
+    ctx.font="12px Arial";
+    ctx.fillStyle="white";
+    ctx.fillText("HP "+Math.ceil(player.hp),241,86);
+    ctx.fillText("SCORE "+score,52,108);
+    ctx.fillText("KILLS "+kills,151,108);
+
+    // 스킬
+    ctx.fillStyle="rgba(3,10,19,.92)";
+    ctx.fillRect(590,38,332,75);
+
+    const skills=[
+        ["Q",cd.Q,605],
+        ["W",cd.W,685],
+        ["E",cd.E,765],
+        ["R",cd.R,845]
+    ];
+
+    skills.forEach(([key,c,x])=>{
+        ctx.fillStyle=c<=0?"#e8c46d":"#7e8c9c";
+        ctx.font="bold 16px Arial";
+        ctx.fillText(key,x,68);
+
+        ctx.font="12px Arial";
+        ctx.fillText(c<=0?"READY":c.toFixed(1)+"s",x,92);
+    });
+
+    // 웨이브 및 시간
+    ctx.fillStyle="rgba(3,10,19,.8)";
+    ctx.fillRect(390,38,175,58);
+
+    ctx.textAlign="center";
+    ctx.fillStyle="#e9d18b";
+    ctx.font="bold 16px Arial";
+    ctx.fillText("WAVE "+wave,477,61);
+
+    ctx.fillStyle="white";
+    ctx.font="13px Arial";
+    ctx.fillText("TIME "+Math.floor(time)+"s",477,83);
+}
+
+function draw() {
+    drawFloor();
+
+    // 공격 예고
+    warnings.forEach(w=>{
+        ctx.fillStyle="rgba(255,65,65,.17)";
+        ctx.strokeStyle="#ff7777";
+        ctx.lineWidth=3;
+
+        ctx.beginPath();
+        ctx.arc(w.x,w.y,w.r,0,Math.PI*2);
+        ctx.fill();
+        ctx.stroke();
+    });
+
+    // 적 투사체
+    enemyShots.forEach(b=>{
+        ctx.fillStyle=b.color;
+        ctx.shadowBlur=13;
+        ctx.shadowColor=b.color;
+        ctx.beginPath();
+        ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+        ctx.fill();
+        ctx.shadowBlur=0;
+    });
+
+    // 아군 투사체
+    shots.forEach(b=>{
+        ctx.fillStyle=b.color;
+        ctx.shadowBlur=14;
+        ctx.shadowColor=b.color;
+        ctx.beginPath();
+        ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+        ctx.fill();
+        ctx.shadowBlur=0;
+    });
+
+    // 적
+    enemies.forEach(e=>{
+        let label=e.type==="melee"?"M":
+                  e.type==="ranged"?"R":"C";
+        drawUnit(e,label);
+    });
+
+    // 플레이어
+    if(player.inv<=0 || Math.floor(time*15)%2===0) {
+        drawUnit(player,"EZ");
+    }
+
+    // 보호막
+    if(player.shield>0) {
+        ctx.strokeStyle="#61e5ff";
+        ctx.lineWidth=4;
+        ctx.beginPath();
+        ctx.arc(player.x,player.y,player.r+12,0,Math.PI*2);
+        ctx.stroke();
+    }
+
+    // 이펙트
+    effects.forEach(p=>{
+        ctx.globalAlpha=Math.max(0,p.life/p.max);
+
+        if(p.beam) {
+            ctx.strokeStyle=p.color;
+            ctx.lineWidth=55;
+            ctx.shadowBlur=22;
+            ctx.shadowColor=p.color;
+            ctx.beginPath();
+            ctx.moveTo(p.x,p.y);
+            ctx.lineTo(
+                p.x+p.dx*1200,
+                p.y+p.dy*1200
+            );
+            ctx.stroke();
+            ctx.shadowBlur=0;
+        } else {
+            ctx.fillStyle=p.color;
+            ctx.beginPath();
+            ctx.arc(p.x,p.y,3,0,Math.PI*2);
+            ctx.fill();
+        }
+    });
+
+    ctx.globalAlpha=1;
+
+    drawHud();
+
+    if(flash>0) {
+        ctx.fillStyle="rgba(255,30,30,.15)";
+        ctx.fillRect(0,0,W,H);
+    }
+}
+
+function gameOver() {
+    const o=document.getElementById("overlay");
+    o.style.display="flex";
+
+    o.innerHTML=`
+        <h1>ARENA FINISHED</h1>
+        <p>
+            생존 시간: ${Math.floor(time)}초<br>
+            도달 웨이브: ${wave}<br>
+            처치 수: ${kills}<br>
+            최종 점수: ${score}
+        </p>
+        <button id="restart">TRY AGAIN</button>
+    `;
+
+    document.getElementById("restart").onclick=init;
+}
+
+function loop(timestamp) {
+    let dt=Math.min((timestamp-last)/1000,.04);
+    last=timestamp;
+
+    if(running)update(dt);
+
+    draw();
+    requestAnimationFrame(loop);
+}
+
+// 게임 시작 전에도 전장 표시
+player={
+    x:480,y:310,r:17,
+    hp:100,maxHp:100,
+    speed:245,inv:0,shield:0
+};
+
+draw();
+requestAnimationFrame(loop);
+
+</script>
+</body>
+</html>
+"""
+
+components.html(game_html, height=700, scrolling=False)
+
+st.caption("SUMMONER ARENA | EZREAL EDITION | VERSION 3.0")
